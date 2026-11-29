@@ -45,6 +45,19 @@ jobs:
         with:
           path: packages
           key: ten-nuget-${{ runner.os }}-${{ hashFiles('TombEngine/packages.config') }}
+      - name: Configure fast native development build
+        shell: pwsh
+        run: |
+          # Keep Release /O2 optimizations, but omit /GL and link-time code generation.
+          # This modifies only the CI checkout; the upstream project remains unchanged.
+          $path = 'TombEngine/TombEngine.vcxproj'
+          $xml = Get-Content $path -Raw
+          if (!$xml.Contains('<WholeProgramOptimization>true</WholeProgramOptimization>') -or !$xml.Contains('<LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>')) {
+            throw 'Expected TEN optimization settings not found.'
+          }
+          $xml = $xml.Replace('<WholeProgramOptimization>true</WholeProgramOptimization>', '<WholeProgramOptimization>false</WholeProgramOptimization>')
+          $xml = $xml.Replace('<LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>', '<LinkTimeCodeGeneration>Default</LinkTimeCodeGeneration>')
+          Set-Content -LiteralPath $path -Value $xml -Encoding utf8 -NoNewline
       - name: Identify toolchain
         id: toolchain
         shell: pwsh
@@ -62,9 +75,9 @@ jobs:
             TombEngine/Release
             Build/Release
             .ten-build-inputs.json
-          key: ten-objects-v1-${{ steps.toolchain.outputs.id }}-${{ hashFiles('TombEngine.sln','TombEngine/TombEngine.vcxproj','TombEngine/packages.config','.github/workflows/asha-ten-native.yml') }}-${{ github.sha }}
+          key: ten-objects-fast-v2-${{ steps.toolchain.outputs.id }}-${{ hashFiles('TombEngine.sln','TombEngine/TombEngine.vcxproj','TombEngine/packages.config','.github/workflows/asha-ten-native.yml') }}-${{ github.sha }}
           restore-keys: |
-            ten-objects-v1-${{ steps.toolchain.outputs.id }}-${{ hashFiles('TombEngine.sln','TombEngine/TombEngine.vcxproj','TombEngine/packages.config','.github/workflows/asha-ten-native.yml') }}-
+            ten-objects-fast-v2-${{ steps.toolchain.outputs.id }}-${{ hashFiles('TombEngine.sln','TombEngine/TombEngine.vcxproj','TombEngine/packages.config','.github/workflows/asha-ten-native.yml') }}-
       - name: Reconcile source fingerprints and timestamps
         shell: pwsh
         run: |
@@ -121,7 +134,7 @@ jobs:
             TombEngine/Release
             Build/Release
             .ten-build-inputs.json
-          key: ten-objects-v1-${{ steps.toolchain.outputs.id }}-${{ hashFiles('TombEngine.sln','TombEngine/TombEngine.vcxproj','TombEngine/packages.config','.github/workflows/asha-ten-native.yml') }}-${{ github.sha }}
+          key: ten-objects-fast-v2-${{ steps.toolchain.outputs.id }}-${{ hashFiles('TombEngine.sln','TombEngine/TombEngine.vcxproj','TombEngine/packages.config','.github/workflows/asha-ten-native.yml') }}-${{ github.sha }}
       - name: Stage engine executable and matching runtime
         shell: pwsh
         run: |
