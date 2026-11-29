@@ -11,6 +11,11 @@ on:
       - 'TombEngine.sln'
       - '.github/workflows/asha-ten-native.yml'
   workflow_dispatch:
+    inputs:
+      clean_build:
+        description: 'Ignore cached build outputs'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,6 +40,55 @@ jobs:
         run: |
           Get-Content TombEngine/version.h
           git rev-parse HEAD
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: packages
+          key: ten-nuget-${{ runner.os }}-${{ hashFiles('TombEngine/packages.config') }}
+      - name: Identify toolchain
+        id: toolchain
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $version = (Get-Content "$vs/VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt").Trim()
+          $libs = (git rev-parse HEAD:Libs).Trim()
+          "id=$env:ImageVersion-$version-$libs" >> $env:GITHUB_OUTPUT
+      - name: Restore compatible incremental build
+        id: build_cache
+        if: ${{ inputs.clean_build != true }}
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            TombEngine/Release
+            Build/Release
+            .ten-build-inputs.json
+          key: ten-objects-v1-${{ steps.toolchain.outputs.id }}-${{ hashFiles('TombEngine.sln','TombEngine/TombEngine.vcxproj','TombEngine/packages.config','.github/workflows/asha-ten-native.yml') }}-${{ github.sha }}
+          restore-keys: |
+            ten-objects-v1-${{ steps.toolchain.outputs.id }}-${{ hashFiles('TombEngine.sln','TombEngine/TombEngine.vcxproj','TombEngine/packages.config','.github/workflows/asha-ten-native.yml') }}-
+      - name: Reconcile source fingerprints and timestamps
+        shell: pwsh
+        run: |
+          $paths = @(git -c core.quotepath=false ls-files -- TombEngine Documentation Scripts TombEngine.sln)
+          if (Test-Path .ten-build-inputs.json) {
+            try {
+              $old = Get-Content .ten-build-inputs.json -Raw | ConvertFrom-Json -AsHashtable
+              foreach ($p in $old.Keys) { if ($p -notin $paths) { throw "Removed input: $p" } }
+              foreach ($p in $paths) {
+                if (!(Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+                $file = Get-Item -LiteralPath $p
+                $hash = (Get-FileHash -LiteralPath $p).Hash
+                if ($old.Contains($p) -and $old[$p].hash -eq $hash) {
+                  $file.LastWriteTimeUtc = ([datetime]$old[$p].mtime).ToUniversalTime()
+                } else { $file.LastWriteTimeUtc = [datetime]::UtcNow }
+              }
+              Write-Host 'Compatible cache restored.'
+            } catch {
+              Write-Warning $_
+              Remove-Item TombEngine/Release,Build/Release,.ten-build-inputs.json -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          } else {
+            Remove-Item TombEngine/Release,Build/Release -Recurse -Force -ErrorAction SilentlyContinue
+          }
       - name: Restore native NuGet dependencies
         shell: pwsh
         run: |
@@ -44,7 +98,30 @@ jobs:
         shell: pwsh
         run: |
           msbuild TombEngine.sln /m /p:Configuration=Release /p:Platform=x64 /v:minimal /bl:ten-build.binlog
+          if ($LASTEXITCODE -ne 0 -and (Test-Path .ten-build-inputs.json)) {
+            Write-Warning 'Retrying without cached compiler outputs.'
+            Remove-Item TombEngine/Release,Build/Release,.ten-build-inputs.json -Recurse -Force -ErrorAction SilentlyContinue
+            msbuild TombEngine.sln /m /p:Configuration=Release /p:Platform=x64 /v:minimal /bl:ten-build.binlog
+          }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Record successful build inputs
+        shell: pwsh
+        run: |
+          $manifest = @{}
+          foreach ($p in (git -c core.quotepath=false ls-files -- TombEngine Documentation Scripts TombEngine.sln)) {
+            if (!(Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+            $manifest[$p] = @{hash=(Get-FileHash -LiteralPath $p).Hash;mtime=(Get-Item -LiteralPath $p).LastWriteTimeUtc.ToString('o')}
+          }
+          $manifest | ConvertTo-Json -Depth 4 -Compress | Set-Content .ten-build-inputs.json
+      - name: Save successful build cache
+        if: ${{ steps.build_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            TombEngine/Release
+            Build/Release
+            .ten-build-inputs.json
+          key: ten-objects-v1-${{ steps.toolchain.outputs.id }}-${{ hashFiles('TombEngine.sln','TombEngine/TombEngine.vcxproj','TombEngine/packages.config','.github/workflows/asha-ten-native.yml') }}-${{ github.sha }}
       - name: Stage engine executable and matching runtime
         shell: pwsh
         run: |
