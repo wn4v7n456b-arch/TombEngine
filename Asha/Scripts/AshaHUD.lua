@@ -20,7 +20,7 @@ local names = {
     [W.SHOTGUN] = "SHOTGUN",
     [W.HK] = "MP5"
 }
--- Imported sequence order: pistol, shotgun, MP5, panel, infinity.
+-- Imported sequence order: pistol, shotgun, MP5, panel, infinity, divider.
 -- Indices are zero-based. These are a NEW sequence contract, not TR4 atlas cells.
 local icons = { [W.PISTOLS] = 0, [W.SHOTGUN] = 1, [W.HK] = 2 }
 HUD.SpriteSlot = nil
@@ -28,9 +28,29 @@ HUD.PanelIndex = 3
 HUD.InfinityIndex = 4
 HUD.HoldFrames = 90
 HUD.FadeFrames = 22
-HUD.AmmoX = 9
-HUD.WeaponX = 18
-HUD.Y = 13.5
+-- Reference layout uses 720 vertical design units and the original
+-- 206 x 57 panel proportions. Horizontal positions follow screen height.
+HUD.Layout = {left = 24, top = 64, ammoWidth = 76, gap = 6,
+    weaponWidth = 124, height = 57, referenceHeight = 720}
+HUD.DividerIndex = 5
+
+local function layout()
+    local l = HUD.Layout
+    local size = TEN.Util.PercentToScreen(TEN.Vec2(100, 100))
+    local aspect = size.x > 0 and size.y > 0 and size.x / size.y or 16 / 9
+    local function x(v) return v * 100 / (l.referenceHeight * aspect) end
+    local function y(v) return v * 100 / l.referenceHeight end
+    local width = l.ammoWidth + l.gap + l.weaponWidth
+    return {
+        panelX = x(l.left + width / 2),
+        ammoX = x(l.left + l.ammoWidth / 2),
+        weaponX = x(l.left + l.ammoWidth + l.gap + l.weaponWidth / 2),
+        dividerX = x(l.left + l.ammoWidth + l.gap / 2),
+        y = y(l.top + l.height / 2), panelW = x(width), panelH = y(l.height),
+        x = x, v = y
+    }
+end
+
 
 local previousWeapon, previousReady
 local remaining = 0
@@ -50,6 +70,7 @@ local function showText(obj, value, x, y, alpha, scale)
     obj:SetKey(value)
     obj:SetPosition(position(x, y))
     obj:SetColor(TEN.Color(255, 255, 255, alpha))
+    obj:SetScale(scale)
     -- Short lifetime avoids infinite strings persisting after level transitions.
     strings.ShowString(obj, 0.1, false)
     return obj
@@ -71,7 +92,7 @@ local function drawSprite(index, x, y, sx, sy, alpha, priority)
     s:SetPosition(TEN.Vec2(x, y))
     s:SetScale(TEN.Vec2(sx, sy))
     s:SetColor(TEN.Color(255, 255, 255, alpha))
-    s:Draw(priority, TEN.View.AlignMode.CENTER, TEN.View.ScaleMode.FIT,
+    s:Draw(priority, TEN.View.AlignMode.CENTER, TEN.View.ScaleMode.FILL,
         TEN.Effects.BlendID.ALPHABLEND)
 end
 
@@ -113,25 +134,30 @@ function HUD.Update()
     local alpha = math.floor(255 * math.min(1, remaining / HUD.FadeFrames))
     local ammo = Lara:GetAmmoCount()
     local unlimited = ammo == -1
+    local p = layout()
     if HUD.SpriteSlot then
-        -- Artwork-backed mode: draw the panel below the white icons and text.
-        drawSprite(HUD.PanelIndex, 13.5, HUD.Y, 20, 12, alpha, 2)
-        drawSprite(icons[weapon], HUD.WeaponX, HUD.Y, 8, 8, alpha, 1)
+        -- Larger priority takes precedence; panel stays below text and icons.
+        drawSprite(HUD.PanelIndex, p.panelX, p.y, p.panelW, p.panelH, alpha, 1)
+        local iconSize = weapon == W.SHOTGUN and 60 or (weapon == W.HK and 52 or 43)
+        drawSprite(icons[weapon], p.weaponX, p.y, p.x(iconSize), p.v(iconSize), alpha, 2)
+        if HUD.DividerIndex then
+            drawSprite(HUD.DividerIndex, p.dividerX, p.y, p.x(5), p.v(45), alpha, 2)
+        end
         hideText(weaponText)
         if unlimited and HUD.InfinityIndex ~= nil then
-            drawSprite(HUD.InfinityIndex, HUD.AmmoX, HUD.Y, 4, 4, alpha, 1)
+            drawSprite(HUD.InfinityIndex, p.ammoX, p.y, p.x(28), p.v(28), alpha, 2)
             hideText(ammoText)
         else
             ammoText = showText(ammoText, unlimited and "INF" or tostring(ammo),
-                HUD.AmmoX, HUD.Y, alpha, 0.85)
+                p.ammoX, p.y, alpha, 0.85)
         end
     else
         -- Asset-free test: validate live ammo, weapon switching and fade first.
         -- INF is intentional until the approved infinity artwork is imported.
         ammoText = showText(ammoText, unlimited and "INF" or tostring(ammo),
-            HUD.AmmoX, HUD.Y, alpha, 0.85)
+            p.ammoX, p.y, alpha, 0.85)
         weaponText = showText(weaponText, names[weapon],
-            HUD.WeaponX, HUD.Y, alpha, 0.70)
+            p.weaponX, p.y, alpha, 0.70)
     end
 end
 
