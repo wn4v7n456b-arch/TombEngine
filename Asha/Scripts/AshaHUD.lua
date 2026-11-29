@@ -92,8 +92,8 @@ local function drawSprite(index, x, y, sx, sy, alpha, priority)
     s:SetPosition(TEN.Vec2(x, y))
     s:SetScale(TEN.Vec2(sx, sy))
     s:SetColor(TEN.Color(255, 255, 255, alpha))
-    s:Draw(priority, TEN.View.AlignMode.CENTER, TEN.View.ScaleMode.FILL,
-        TEN.Effects.BlendID.ALPHABLEND)
+    s:Draw(priority, TEN.View.AlignMode.CENTER, TEN.View.ScaleMode.STRETCH,
+        TEN.Effects.BlendID.ALPHA_BLEND)
 end
 
 function HUD.Hide()
